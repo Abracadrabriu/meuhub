@@ -1,17 +1,32 @@
--- language: Lua (Roblox Luau), file: main.lua
--- *Script unificado do Brainrot Hub com AutoSteal, AutoSell, AutoCollect, Speed, Server Hop e Anti-AFK.*
+-- language: Lua, file: main.lua
+-- *Tenta evadir o anti-cheat do servidor (BAC-15110) simulando ações humanas.*
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
 local VirtualUser = game:GetService("VirtualUser")
+local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 
 -- ============================================
--- 1. INTERFACE GRÁFICA (UI)
+-- 1. ANTI-KICK (BYPASS LOCAL)
+-- ============================================
+-- Isso só funciona se o executor tiver a função 'hookfunction' (Synapse, Krnl, etc.)
+pcall(function()
+    local oldKick
+    oldKick = hookfunction(LocalPlayer.Kick, function(self, reason)
+        -- Ignora o kick e printa no console
+        print("[Lunar] Kick bloqueado: " .. tostring(reason))
+        return
+    end)
+end)
+
+-- ============================================
+-- 2. UI (Painel)
 -- ============================================
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "BrainrotHub"
+ScreenGui.Name = "BrainrotHubEvasion"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = game:GetService("CoreGui")
 
@@ -31,7 +46,7 @@ UICorner.Parent = MainFrame
 local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, 0, 0, 40)
 Title.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
-Title.Text = "🧠 BRAINROT HUB"
+Title.Text = "🧠 BRAINROT HUB (EVASION)"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 18
@@ -50,9 +65,6 @@ local UIListLayout = Instance.new("UIListLayout")
 UIListLayout.Padding = UDim.new(0, 8)
 UIListLayout.Parent = Scroll
 
--- ============================================
--- 2. SISTEMA DE NOTIFICAÇÃO E BOTÃO
--- ============================================
 local function Notify(text)
     local notif = Instance.new("TextLabel")
     notif.Size = UDim2.new(0, 250, 0, 40)
@@ -63,11 +75,7 @@ local function Notify(text)
     notif.Font = Enum.Font.GothamSemibold
     notif.TextSize = 13
     notif.Parent = ScreenGui
-    
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 6)
-    c.Parent = notif
-    
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = notif
     task.delay(2, function() notif:Destroy() end)
 end
 
@@ -80,20 +88,16 @@ local function CreateButton(text, callback)
     btn.Font = Enum.Font.GothamSemibold
     btn.TextSize = 14
     btn.Parent = Scroll
-    
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 6)
-    c.Parent = btn
-    
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = btn
     btn.MouseButton1Click:Connect(callback)
     return btn
 end
 
 -- ============================================
--- 3. LÓGICA: AUTO STEAL
+-- 3. AUTO STEAL SUAVE (Sem Teleporte Instantâneo)
 -- ============================================
 local AutoSteal = false
-local StealRange = 15
+local StealRange = 30
 
 local function GetBrainrots()
     local list = {}
@@ -108,199 +112,114 @@ local function GetBrainrots()
     return list
 end
 
-local function GetDistance(obj)
+-- Função que simula o jogador andando até o item
+local function WalkTo(targetPos)
     local char = LocalPlayer.Character
-    if not char or not char:FindFirstChild("HumanoidRootPart") then return math.huge end
-    local pos = obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChild("HumanoidRootPart"))
-    if not pos then return math.huge end
-    return (char.HumanoidRootPart.Position - pos.Position).Magnitude
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+    
+    local root = char.HumanoidRootPart
+    local distance = (root.Position - targetPos).Magnitude
+    
+    -- Se for longe, desliza em vez de teleportar
+    if distance > 5 then
+        local tweenInfo = TweenInfo.new(distance / 50, Enum.EasingStyle.Linear) -- Velocidade de caminhada
+        local goal = {CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0))}
+        local tween = TweenService:Create(root, tweenInfo, goal)
+        tween:Play()
+        tween.Completed:Wait()
+    else
+        root.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0))
+    end
 end
 
 task.spawn(function()
-    while task.wait(0.2) do
+    while task.wait(0.5) do -- Delay para não floodar o servidor
         if AutoSteal then
             local char = LocalPlayer.Character
             if not char or not char:FindFirstChild("HumanoidRootPart") then continue end
             
             local nearest, nearestDist = nil, StealRange
             for _, obj in ipairs(GetBrainrots()) do
-                local d = GetDistance(obj)
-                if d < nearestDist then
-                    nearest, nearestDist = obj, d
+                local root = obj:IsA("Model") and obj.PrimaryPart or obj
+                if root then
+                    local d = (char.HumanoidRootPart.Position - root.Position).Magnitude
+                    if d < nearestDist then
+                        nearest, nearestDist = obj, d
+                    end
                 end
             end
             
             if nearest then
-                local root = nearest:IsA("Model") and nearest.PrimaryPart or nearest
-                if root then
-                    char.HumanoidRootPart.CFrame = root.CFrame
+                local targetRoot = nearest:IsA("Model") and nearest.PrimaryPart or nearest
+                if targetRoot then
+                    -- 1. Vai até o item devagar
+                    WalkTo(targetRoot.Position)
+                    
+                    -- 2. Espera um tempo humano (0.2 a 0.5 segundos)
+                    task.wait(math.random(2, 5) / 10)
+                    
+                    -- 3. Dispara o prompt
                     local prompt = nearest:FindFirstChildWhichIsA("ProximityPrompt", true)
-                    if prompt then pcall(function() fireproximityprompt(prompt) end) end
+                    if prompt then 
+                        pcall(function() fireproximityprompt(prompt) end) 
+                    end
                 end
             end
         end
     end
 end)
 
-CreateButton("🔄 Auto Steal (Roubar)", function()
+CreateButton("🔄 Auto Steal (Evasion)", function()
     AutoSteal = not AutoSteal
     Notify("Auto Steal: " .. (AutoSteal and "ON" or "OFF"))
 end)
 
 -- ============================================
--- 4. LÓGICA: AUTO SELL
+-- 4. SPEED (OFUSCADO)
 -- ============================================
-local AutoSell = false
-
-local function FindSellPrompt()
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        if obj:IsA("ProximityPrompt") then
-            local n = string.lower(obj.ActionText .. " " .. obj.ObjectText)
-            if n:find("sell") or n:find("vender") then
-                return obj
-            end
-        end
-    end
-    return nil
-end
-
+local SpeedActive = false
 task.spawn(function()
-    while task.wait(1) do
-        if AutoSell then
-            local prompt = FindSellPrompt()
-            if prompt then
-                local parent = prompt.Parent
-                if parent:IsA("Model") and parent.PrimaryPart then
-                    local char = LocalPlayer.Character
-                    if char and char:FindFirstChild("HumanoidRootPart") then
-                        char.HumanoidRootPart.CFrame = parent.PrimaryPart.CFrame * CFrame.new(0, 0, 3)
-                        pcall(function() fireproximityprompt(prompt) end)
-                    end
-                end
+    while task.wait(0.1) do
+        if SpeedActive then
+            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum then
+                -- Fica alternando entre 45 e 50 para não cravar um valor fixo
+                hum.WalkSpeed = math.random(45, 50)
+            end
+        else
+            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.WalkSpeed == 45 or hum.WalkSpeed == 50 then
+                hum.WalkSpeed = 16 -- Volta ao normal
             end
         end
     end
 end)
 
-CreateButton("🏷️ Auto Sell (Vender)", function()
-    AutoSell = not AutoSell
-    Notify("Auto Sell: " .. (AutoSell and "ON" or "OFF"))
+CreateButton("⚡ Speed (Stealth 45-50)", function()
+    SpeedActive = not SpeedActive
+    Notify("Speed: " .. (SpeedActive and "ON" or "OFF"))
 end)
 
 -- ============================================
--- 5. LÓGICA: AUTO COLLECT (Drops no chão)
+-- 5. SERVER HOP & ANTI-AFK
 -- ============================================
-local AutoCollect = false
-
-task.spawn(function()
-    while task.wait(0.5) do
-        if AutoCollect then
-            for _, obj in ipairs(workspace:GetDescendants()) do
-                if obj:IsA("ProximityPrompt") and obj.Enabled then
-                    local parent = obj.Parent
-                    if parent and parent:IsA("BasePart") then
-                        local char = LocalPlayer.Character
-                        if char and char:FindFirstChild("HumanoidRootPart") then
-                            local dist = (char.HumanoidRootPart.Position - parent.Position).Magnitude
-                            if dist < 30 then
-                                pcall(function() fireproximityprompt(obj) end)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-end)
-
-CreateButton("💰 Auto Collect", function()
-    AutoCollect = not AutoCollect
-    Notify("Auto Collect: " .. (AutoCollect and "ON" or "OFF"))
-end)
-
--- ============================================
--- 6. LÓGICA: SPEED E JUMP
--- ============================================
-local SpeedValue = 50
-local JumpValue = 100
-
-local function ApplySpeed()
-    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-    if hum then
-        hum.WalkSpeed = SpeedValue
-        hum.UseJumpPower = true
-        hum.JumpPower = JumpValue
-    end
-end
-
-LocalPlayer.CharacterAdded:Connect(function()
-    task.wait(1)
-    ApplySpeed()
-end)
-
-CreateButton("⚡ Aplicar Speed (50)", function()
-    SpeedValue = (SpeedValue == 50 and 100) or (SpeedValue == 100 and 150) or 50
-    ApplySpeed()
-    Notify("Speed alterado para: " .. SpeedValue)
-end)
-
--- ============================================
--- 7. LÓGICA: SERVER HOP
--- ============================================
-local function HopServer()
+CreateButton("🌐 Trocar de Servidor", function()
     Notify("Procurando servidor...")
-    
-    local function request(url)
-        local ok, res = pcall(function()
-            if syn and syn.request then return syn.request({Url = url, Method = "GET"}).Body end
-            if request then return request({Url = url, Method = "GET"}).Body end
-            return game:HttpGet(url)
-        end)
-        return ok and res or nil
-    end
-
     local api = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
-    local body = request(api)
-    
-    if not body then
-        Notify("Erro na API. Rejoin padrão.")
-        TeleportService:Teleport(game.PlaceId, LocalPlayer)
-        return
-    end
-
-    local success, response = pcall(function() return HttpService:JSONDecode(body) end)
-    if not success or not response.data then
-        TeleportService:Teleport(game.PlaceId, LocalPlayer)
-        return
-    end
-    
-    local servers = {}
+    local body = game:HttpGet(api)
+    local response = HttpService:JSONDecode(body)
     for _, srv in ipairs(response.data) do
         if srv.playing < srv.maxPlayers and srv.id ~= game.JobId then
-            table.insert(servers, srv.id)
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, srv.id, LocalPlayer)
+            break
         end
     end
-    
-    if #servers > 0 then
-        TeleportService:TeleportToPlaceInstance(game.PlaceId, servers[1], LocalPlayer)
-    else
-        TeleportService:Teleport(game.PlaceId, LocalPlayer)
-    end
-end
-
-CreateButton("🌐 Trocar de Servidor", HopServer)
-
-CreateButton("🔁 Rejoin", function()
-    TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
 end)
 
--- ============================================
--- 8. ANTI-AFK
--- ============================================
 LocalPlayer.Idled:Connect(function()
     VirtualUser:CaptureController()
     VirtualUser:ClickButton2(Vector2.new())
 end)
 
-Notify("Hub Carregado com Sucesso!")
-print("[Brainrot Hub] Script unificado carregado.")
+Notify("Evasion Hub Carregado!")
+print("[Lunar] Evasion Hub rodando.")
